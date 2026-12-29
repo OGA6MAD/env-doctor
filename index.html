@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EnvDoctor — Local .env Auditor & Generator</title>
+  <style>
+    :root {
+      --bg: #0b0f19; --card: #111827; --border: #1f2937;
+      --text: #f3f4f6; --muted: #9ca3af;
+      --accent: #10b981; --accent-hover: #059669;
+      --warn: #f59e0b; --danger: #ef4444; --info: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 2rem 1rem; line-height: 1.5; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
+    h1 { font-size: 1.5rem; display: flex; align-items: center; gap: 0.5rem; }
+    .badge { font-size: 0.75rem; background: rgba(16, 185, 129, 0.15); color: var(--accent); padding: 0.2rem 0.6rem; border-radius: 999px; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 0.25rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; display: flex; flex-direction: column; }
+    .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+    textarea {
+      width: 100%; height: 260px; background: #070a11; color: #e5e7eb;
+      border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem;
+      resize: vertical; outline: none;
+    }
+    textarea:focus { border-color: var(--info); }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 1.25rem; }
+    button {
+      padding: 0.6rem 1rem; border-radius: 8px; border: 1px solid transparent;
+      font-weight: 600; font-size: 0.85rem; cursor: pointer; transition: 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #052e16; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #1f2937; color: var(--text); border-color: #374151; }
+    .btn-secondary:hover { background: #374151; }
+    .report { display: grid; gap: 0.6rem; }
+    .alert { padding: 0.75rem 1rem; border-radius: 8px; font-size: 0.85rem; border-left: 4px solid; background: #0f172a; }
+    .alert.danger { border-color: var(--danger); color: #fecaca; }
+    .alert.warn { border-color: var(--warn); color: #fde68a; }
+    .alert.info { border-color: var(--info); color: #bfdbfe; }
+    .alert.ok { border-color: var(--accent); color: #a7f3d0; }
+    code { background: rgba(255,255,255,0.08); padding: 0.1rem 0.35rem; border-radius: 4px; font-family: ui-monospace, monospace; }
+    footer { margin-top: 2rem; text-align: center; color: var(--muted); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>🩺 EnvDoctor <span class="badge">100% Local & Private</span></h1>
+        <p class="subtitle">Audit .env files for leaked secrets, syntax bugs, duplicates, and generate clean .env.example files — nothing leaves your browser.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="panel-header">
+          <span>Your .env (Source)</span>
+          <button class="btn-secondary" style="padding:0.25rem 0.6rem;font-size:0.75rem;" onclick="loadSample()">Load Sample</button>
+        </div>
+        <textarea id="envInput" placeholder="API_KEY=sk-...\nPORT=3000"></textarea>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>.env.example (Compare or Output)</span>
+          <button class="btn-secondary" style="padding:0.25rem 0.6rem;font-size:0.75rem;" onclick="copyExample()">Copy</button>
+        </div>
+        <textarea id="exampleInput" placeholder="Paste your .env.example here to diff, or click Generate .env.example"></textarea>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn-primary" onclick="runAudit()">🔍 Run Full Audit</button>
+      <button class="btn-secondary" onclick="generateExample()">✨ Generate .env.example</button>
+      <button class="btn-secondary" onclick="clearAll()">Clear</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header"><span>Audit Report</span></div>
+      <div id="report" class="report">
+        <div class="alert info">Paste your <code>.env</code> content above and click <strong>Run Full Audit</strong>.</div>
+      </div>
+    </div>
+
+    <footer>Built with pure HTML/CSS/JS. Zero tracking, zero network requests.</footer>
+  </div>
+
+  <script>
+    const SECRET_PATTERNS = [
+      { name: "OpenAI / Anthropic-style Key", regex: /(sk-[a-zA-Z0-9_-]{20,})/ },
+      { name: "GitHub Token", regex: /(gh[pousr]_[a-zA-Z0-9]{20,})/ },
+      { name: "AWS Access Key", regex: /(AKIA[0-9A-Z]{16})/ },
+      { name: "JWT Token", regex: /(eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)/ },
+      { name: "Private Key Block", regex: /(-----BEGIN [A-Z ]*PRIVATE KEY-----)/ }
+    ];
+
+    function parseEnv(text) {
+      const lines = text.split(/\r?\n/);
+      const map = new Map();
+      const duplicates = [];
+      const issues = [];
+
+      lines.forEach((raw, idx) => {
+        const lineNum = idx + 1;
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith("#")) return;
+
+        const eqIndex = raw.indexOf("=");
+        if (eqIndex === -1) {
+          issues.push({ type: "danger", msg: `Line ${lineNum}: Missing <code>=</code> separator in <code>${escapeHtml(trimmed)}</code>` });
+          return;
+        }
+
+        const key = raw.slice(0, eqIndex).trim();
+        const val = raw.slice(eqIndex + 1);
+
+        if (/\s/.test(key)) {
+          issues.push({ type: "danger", msg: `Line ${lineNum}: Key <code>${escapeHtml(key)}</code> contains whitespace.` });
+        }
+        if (val !== val.trim() && !(val.trim().startsWith('"') || val.trim().startsWith("'"))) {
+          issues.push({ type: "warn", msg: `Line ${lineNum}: Trailing/leading spaces detected in value for <code>${escapeHtml(key)}</code>.` });
+        }
+        if (map.has(key)) {
+          duplicates.push({ key, lineNum });
+        }
+        map.set(key, val.trim());
+
+        SECRET_PATTERNS.forEach(p => {
+          if (p.regex.test(val)) {
+            issues.push({ type: "danger", msg: `Line ${lineNum}: Possible <strong>${p.name}</strong> detected in <code>${escapeHtml(key)}</code>.` });
+          }
+        });
+      });
+
+      return { map, duplicates, issues };
+    }
+
+    function runAudit() {
+      const envText = document.getElementById("envInput").value;
+      const exText = document.getElementById("exampleInput").value;
+      const report = document.getElementById("report");
+      report.innerHTML = "";
+
+      if (!envText.trim()) {
+        report.innerHTML = `<div class="alert warn">Please paste some <code>.env</code> content first.</div>`;
+        return;
+      }
+
+      const env = parseEnv(envText);
+      const alerts = [...env.issues];
+
+      env.duplicates.forEach(d => {
+        alerts.push({ type: "warn", msg: `Line ${d.lineNum}: Duplicate key <code>${escapeHtml(d.key)}</code> overrides previous value.` });
+      });
+
+      if (exText.trim()) {
+        const ex = parseEnv(exText);
+        ex.map.forEach((_, key) => {
+          if (!env.map.has(key)) {
+            alerts.push({ type: "danger", msg: `Missing in <code>.env</code>: <code>${escapeHtml(key)}</code> (required by <code>.env.example</code>).` });
+          }
+        });
+        env.map.forEach((_, key) => {
+          if (!ex.map.has(key)) {
+            alerts.push({ type: "info", msg: `Extra in <code>.env</code>: <code>${escapeHtml(key)}</code> is not documented in <code>.env.example</code>.` });
+          }
+        });
+      }
+
+      if (alerts.length === 0) {
+        report.innerHTML = `<div class="alert ok">✅ Clean! No secrets, syntax issues, duplicates, or mismatches found (${env.map.size} variables checked).</div>`;
+      } else {
+        alerts.forEach(a => {
+          const div = document.createElement("div");
+          div.className = `alert ${a.type}`;
+          div.innerHTML = a.msg;
+          report.appendChild(div);
+        });
+      }
+    }
+
+    function generateExample() {
+      const lines = document.getElementById("envInput").value.split(/\r?\n/);
+      const out = lines.map(raw => {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith("#")) return raw;
+        const eqIndex = raw.indexOf("=");
+        if (eqIndex === -1) return raw;
+        const key = raw.slice(0, eqIndex).trim();
+        return `${key}=your_${key.toLowerCase()}_here`;
+      });
+      document.getElementById("exampleInput").value = out.join("\n");
+      const report = document.getElementById("report");
+      report.innerHTML = `<div class="alert ok">✨ Generated sanitized <code>.env.example</code> in the right panel. All secret values removed.</div>`;
+    }
+
+    function loadSample() {
+      document.getElementById("envInput").value = `# App Config\nPORT=3000\nDEBUG=true\nAPI_KEY=sk-1234567890abcdefghijklmnop\nPORT=8080\nBROKEN_LINE_NO_EQUALS\nDB_PASS=secret123 `;
+      document.getElementById("exampleInput").value = `PORT=\nDEBUG=\nAPI_KEY=\nDATABASE_URL=`;
+      runAudit();
+    }
+
+    function copyExample() {
+      const el = document.getElementById("exampleInput");
+      el.select();
+      navigator.clipboard.writeText(el.value);
+    }
+
+    function clearAll() {
+      document.getElementById("envInput").value = "";
+      document.getElementById("exampleInput").value = "";
+      document.getElementById("report").innerHTML = `<div class="alert info">Cleared. Paste your <code>.env</code> content to start.</div>`;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+  </script>
+</body>
+</html>
